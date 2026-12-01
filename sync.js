@@ -112,20 +112,25 @@
       for (const {goal, id, title, done} of milestones) byGoal[goal].push({id, title, done});
       return {
         events: events.map(({id, day, title, starts, ends, owner}) =>
-          ({id, date: day, title, start: starts.slice(0, 5), end: ends?.slice(0, 5) || '', owner})),
+          ({id, date: day, title, start: starts || '', end: ends || '', owner})),
         logs, milestones: byGoal, answers: weekly,
         ...(space ? {planStart: space.plan_start} : {}),
         spaceMembers: members.map(({name}) => name),
         profilePhotos: Object.fromEntries(photos.map(({member_id, photo}) => [names[member_id], photo]))
       };
     },
-    async write(table, action, values, id) {
+    async write(table, action, values, id, expected = {}) {
       const query = client.from(tables[table]);
       if (action === 'update' || action === 'delete') {
         const mutation = action === 'update' ? query.update(values) : query.delete();
-        // An entry removed since the last refresh must not be reported as saved.
-        const affected = rows(await mutation.eq('space_id', values.space_id).eq('id', id).select('id'));
-        if (!affected.length) throw new Error('This entry has changed. Refresh and try again.');
+        let matching = mutation.eq('space_id', values.space_id).eq('id', id);
+        for (const [column, value] of Object.entries(expected)) {
+          matching = value === null ? matching.is(column, null) : matching.eq(column, value);
+        }
+        const affected = rows(await matching.select('id'));
+        if (!affected.length) {
+          throw Object.assign(new Error('This entry has changed.'), {code: 'stale-entry'});
+        }
         return;
       }
       rows(await query[action](values));

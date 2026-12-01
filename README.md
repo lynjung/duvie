@@ -6,7 +6,7 @@ A cozy app for couples to organize schedules, track daily routines, reflect toge
 
 ## Features
 
-- **Planner** has Day, Week, and Month views for the shared schedule. Week shows the full week’s events. In Month, pick a date to see its agenda.
+- **Planner** has Day, Week, and Month views for the shared schedule. Edit an event’s date to move it or select **All day** to leave out the times. Calendar dots and agenda entries distinguish each partner’s events and shared plans.
 - **Goals** brings daily routine logging, individual and combined commitment, and goal milestones together.
 - **Profile** shows the two linked accounts and their profile photos. Use the gear to open Settings. Manual sync lives under **Settings → Troubleshooting**.
 - Weekly check-ins and an interactive otter companion.
@@ -32,6 +32,8 @@ For a framed phone preview, open [localhost:8000/preview.html](http://localhost:
 - `preview.html` displays the app in a phone frame.
 
 ## Development status
+
+Apply the planner all-day migration in `supabase/migrations` before deploying the updated app. Connected tabs check for changes every 30 seconds while visible and refresh again when returning to the tab or reconnecting. Open drafts stay in place.
 
 Duvie is under active development. The local checkout is configured for Supabase. Both Duvie accounts are linked to the same shared space. A routine completion has been verified after sign-in and reload. Cross-device sync testing is pending. Earlier browser-only records stay on their original browser and site address until imported.
 

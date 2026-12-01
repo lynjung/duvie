@@ -25,7 +25,9 @@ let connection = sync ? 'loading' : 'local';
 let connectionVersion = 0;
 let saving = false;
 let refreshing = false;
-const state = { events: [], logs: {}, answers: {}, milestones: [[], []], spaceMembers: [], profilePhotos: {}, planStart: '2026-11-08' };
+let writeVersion = 0;
+const emptySharedState = () => ({ events: [], logs: {}, answers: {}, milestones: [[], []], spaceMembers: [], profilePhotos: {}, planStart: '2026-11-08' });
+const state = emptySharedState();
 if (!sync) Object.assign(state, JSON.parse(localStorage.getItem(key) || '{}'));
 
 const localDate = (date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
@@ -49,20 +51,25 @@ function report(message, {error = false} = {}) {
 
 const reportError = (message) => report(message, {error: true});
 
-async function storeChange(table, action, values, id) {
+async function storeChange(table, action, values, id, expected) {
   if (!sync) return true;
-  if (connection !== 'ready' || saving || refreshing) return false;
+  if (connection !== 'ready' || saving) return false;
   const version = connectionVersion;
   saving = true;
+  writeVersion++;
   nav.inert = true;
   screen.inert = true;
   report('Saving…');
   try {
-    await sync.write(table, action, {...values, space_id: member.space_id}, id);
+    await sync.write(table, action, {...values, space_id: member.space_id}, id, expected);
     if (connectionVersion !== version) return false;
     report('');
     return true;
-  } catch {
+  } catch (error) {
+    if (connectionVersion === version && error.code === 'stale-entry') {
+      reportError('This entry changed on another device. Return to the list and reopen it to see the latest version.');
+      return false;
+    }
     if (connectionVersion === version) reportError('Could not confirm the save. Go to Profile → Settings → Troubleshooting to refresh, then try again.');
     return false;
   } finally {
@@ -132,6 +139,15 @@ function dayEvents(day) {
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 
+function eventColor(owner) {
+  const index = partners().indexOf(owner);
+  return owner === 'Together' || index < 0 ? 'shared' : `partner-${index + 1}`;
+}
+
+function eventValues({date, title, start, end, owner}) {
+  return {day: date, title, starts: start || null, ends: end || null, owner};
+}
+
 function plannerDays(start, length) {
   return Array.from({length}, (_, index) => offset(start, index));
 }
@@ -165,14 +181,16 @@ function plannerCalendar(days, currentMonth) {
   }).join('') : '';
   const cells = days.map((day) => {
     const value = localDate(day);
-    const count = dayEvents(value).length;
+    const events = dayEvents(value);
+    const count = events.length;
+    const colors = [...new Set(events.map(({owner}) => eventColor(owner)))];
     const current = value === now;
     const label = `${longDate(value)}, ${count} ${count === 1 ? 'event' : 'events'}`;
     return `<button data-date="${value}" aria-label="${label}" aria-pressed="${value === plannerDate}"
       ${current ? 'aria-current="date"' : ''} class="${day.getMonth() === currentMonth || !fullMonth ? '' : 'other-month'}">
       ${fullMonth ? '' : `<span class="day-name">${day.toLocaleDateString(undefined, {weekday: 'short'})}</span>`}
       <span class="day-number">${day.getDate()}</span>
-      <span class="calendar-dot${count ? ' has-events' : ''}" aria-hidden="true"></span>
+      <span class="calendar-dots" aria-hidden="true">${colors.map((color) => `<span class="event-dot ${color}"></span>`).join('')}</span>
     </button>`;
   }).join('');
   return `<div class="week${fullMonth ? ' month' : ''}" role="group" aria-label="Select a day">${headers}${cells}</div>`;
@@ -180,8 +198,8 @@ function plannerCalendar(days, currentMonth) {
 
 function eventRows(events, {editable = false} = {}) {
   return `<ul class="event-list">${events.map((event) => `<li class="row event${editable ? '' : ' schedule-preview'}">
-    <time class="muted" datetime="${esc(event.start)}">${time(event.start)}</time>
-    <span><strong>${esc(event.title)}</strong><small>${esc(event.owner)}${editable && event.end ? ' · until ' + time(event.end) : ''}</small></span>
+    ${event.start ? `<time class="muted" datetime="${esc(event.start)}">${time(event.start)}</time>` : '<span class="muted">All day</span>'}
+    <span><strong>${esc(event.title)}</strong><small><span class="event-dot ${eventColor(event.owner)}" aria-hidden="true"></span>${esc(event.owner)}${editable && event.end ? ' · until ' + time(event.end) : ''}</small></span>
     ${editable ? `<button data-edit="${esc(event.id)}" aria-label="Edit ${esc(event.title)}">Edit</button>` : ''}
   </li>`).join('')}</ul>`;
 }
@@ -241,10 +259,16 @@ function routinesView() {
 
 function eventView() {
   const event = state.events.find(({id}) => id === editing);
-  return `${pageHeading(event ? 'Edit event' : 'Add event', { parent: 'Planner', subtitle: longDate(plannerDate) })}
+  const allDay = Boolean(event && !event.start);
+  return `${pageHeading(event ? 'Edit event' : 'Add event', { parent: 'Planner' })}
   <div class="panel">
   <form id="event"><label>Event<input name="title" required maxlength="90" value="${esc(event?.title || '')}" placeholder="Dinner together"></label>
-  <div class="times"><label>Starts<input name="start" type="time" required value="${event?.start || ''}"></label><label><span>Ends <small>optional</small></span><input name="end" type="time" value="${event?.end || ''}"></label></div>
+  <label>Date<input name="date" type="date" required value="${esc(event?.date || plannerDate)}"></label>
+  <label class="all-day"><input name="allDay" type="checkbox" ${allDay ? 'checked' : ''}>All day</label>
+  <fieldset class="times" ${allDay ? 'disabled hidden' : ''}>
+    <label>Starts<input name="start" type="time" required value="${esc(event?.start?.slice(0, 5) || '')}"></label>
+    <label><span>Ends <small>optional</small></span><input name="end" type="time" value="${esc(event?.end?.slice(0, 5) || '')}"></label>
+  </fieldset>
   <label>For<select name="owner" required>
     <option value="" disabled ${event ? '' : 'selected'}>Choose who this is for</option>
     ${[...partners(), 'Together'].map((owner) => `<option ${owner === event?.owner ? 'selected' : ''}>${esc(owner)}</option>`).join('')}
@@ -644,8 +668,7 @@ async function showSession(session, {setupPassword = false, continueSetup = fals
   member = null;
   profilePartner = null;
   draftPhoto = null;
-  state.profilePhotos = {};
-  state.spaceMembers = [];
+  Object.assign(state, emptySharedState());
   connection = session ? (setupPassword ? 'password-setup' : 'loading') : 'sign-in';
   authView = 'sign-in';
   authEmail = '';
@@ -808,27 +831,35 @@ async function submitSpace(form) {
   }
 }
 
+function hasOpenDraft() {
+  return Boolean(screen.querySelector('form:not(#milestone), #milestone input:focus')
+    || screen.querySelector('#milestone input')?.value);
+}
+
 async function refreshShared(manual = false) {
-  if (connection !== 'ready' || saving || refreshing || screen.querySelector('form')) return;
+  if (connection !== 'ready' || saving || refreshing || hasOpenDraft()) return;
   const version = connectionVersion;
-  const initialScreen = screen.firstElementChild;
+  const initialWrite = writeVersion;
   refreshing = true;
-  report('Refreshing…');
+  if (manual) report('Refreshing…');
   try {
     const shared = await sync.load(member.space_id);
-    if (version !== connectionVersion) return;
-    // Avoid replacing a form if the user navigated while the refresh was running.
-    if (initialScreen !== screen.firstElementChild || screen.querySelector('form')) {
-      report('');
-      return;
+    if (version !== connectionVersion || initialWrite !== writeVersion || hasOpenDraft()) return;
+
+    const changed = Object.entries(shared).some(([key, value]) =>
+      JSON.stringify(state[key]) !== JSON.stringify(value));
+    if (changed) {
+      Object.assign(state, shared);
+      render();
     }
-    Object.assign(state, shared);
-    report(manual ? 'Shared data refreshed.' : '');
-    render();
-    if (manual) screen.querySelector('[data-refresh]')?.focus({preventScroll: true});
+    if (manual) {
+      report('Shared data refreshed.');
+      screen.querySelector('[data-refresh]')?.focus({preventScroll: true});
+    }
   } catch {
-    if (version === connectionVersion) reportError('Could not refresh. Try again in Profile → Settings → Troubleshooting.');
+    if (manual && version === connectionVersion) reportError('Could not refresh. Try again in Profile → Settings → Troubleshooting.');
   } finally {
+    if (manual && version === connectionVersion && syncMessage.textContent === 'Refreshing…') report('');
     refreshing = false;
   }
 }
@@ -910,6 +941,7 @@ document.addEventListener('click', async (event) => {
     return;
   }
   const previousPage = page;
+  const hadDraft = hasOpenDraft();
   if (button.dataset.profileFor) {
     const name = button.dataset.profileFor;
     if (!partners().includes(name) || !canEdit(name)) return;
@@ -937,27 +969,33 @@ document.addEventListener('click', async (event) => {
   else if (button.hasAttribute('data-planner-today')) plannerDate = today();
   else if (routineShift) routineDate = localDate(offset(new Date(routineDate + 'T12:00:00'), Number(routineShift)));
   else if (edit) {
+    const item = state.events.find(({id}) => id === edit);
+    if (!item) return;
     editing = edit;
-    plannerDate = state.events.find(({id}) => id === edit).date;
+    plannerDate = item.date;
     page = 'event';
   }
   else if (target !== undefined) { goal = Number(target); page = 'goal'; }
   else if (complete !== undefined) {
     const item = state.milestones[goal][Number(complete)];
     const done = item.done ? null : today();
-    if (!await storeChange('milestones', 'update', {done}, item.id)) return;
+    if (!await storeChange('milestones', 'update', {done}, item.id, {done: item.done})) return;
     item.done = done;
     save();
   } else if (button.hasAttribute('data-delete')) {
     if (!confirm('Delete this event?')) return;
-    if (!await storeChange('events', 'delete', {}, editing)) return;
+    const item = state.events.find(({id}) => id === editing);
+    if (!item || !await storeChange('events', 'delete', {}, editing, eventValues(item))) return;
     state.events = state.events.filter(({id}) => id !== editing);
     editing = null;
     page = 'planner';
     save();
   } else return;
   render();
-  if (page !== previousPage) window.scrollTo(0, 0);
+  if (page !== previousPage) {
+    window.scrollTo(0, 0);
+    if (sync && hadDraft) void refreshShared();
+  }
   else if (day) screen.querySelector(`[data-date="${day}"]`)?.focus({preventScroll: true});
   else if (mode) screen.querySelector(`[data-mode="${mode}"]`)?.focus({preventScroll: true});
   else if (period) screen.querySelector(`[data-period="${period}"]`)?.focus({preventScroll: true});
@@ -966,6 +1004,12 @@ document.addEventListener('click', async (event) => {
 });
 
 screen.addEventListener('change', async ({target}) => {
+  if (target.form?.id === 'event' && target.name === 'allDay') {
+    const times = target.form.querySelector('.times');
+    times.hidden = target.checked;
+    times.disabled = target.checked;
+    return;
+  }
   if (target.form?.id === 'profile-photo') {
     if (target.name !== 'photo') return;
     const file = target.files[0];
@@ -1035,7 +1079,6 @@ screen.addEventListener('submit', async (event) => {
       const removing = event.submitter?.value === 'remove';
       const photo = removing ? null : draftPhoto;
       if (!name || !canEdit(name) || (!removing && !photo)) return;
-      if (refreshing) return report('Duvie is refreshing. Try saving again in a moment.');
       if (sync && !await storeChange('profilePhotos', 'upsert', {member_id: member.user_id, photo})) return;
       state.profilePhotos = {...state.profilePhotos, [name]: photo};
       profilePartner = null;
@@ -1047,12 +1090,22 @@ screen.addEventListener('submit', async (event) => {
     case 'event': {
       if (!data.title.trim()) return error('Enter an event name.');
       if (![...partners(), 'Together'].includes(data.owner)) return error('Choose who the event is for.');
-      if (data.end && data.end <= data.start) return error('End time must be after start time.');
-      const item = { ...data,title:data.title.trim(),date:plannerDate,id:editing || crypto.randomUUID() };
-      const values = {day: item.date, title: item.title, starts: item.start, ends: item.end || null, owner: item.owner};
-      if (!await storeChange('events', editing ? 'update' : 'insert', editing ? values : {...values, id: item.id}, item.id)) return;
-      if (editing) state.events = state.events.map((old) => old.id === editing ? item : old);
+      if (!data.date) return error('Choose a date.');
+      const start = data.allDay ? '' : data.start;
+      const end = data.allDay ? '' : data.end;
+      if (!data.allDay && !start) return error('Choose a start time.');
+      if (end && end <= start) return error('End time must be after start time.');
+      const previous = state.events.find(({id}) => id === editing);
+      if (editing && !previous) return error('This event is no longer available.');
+      const item = {id: editing || crypto.randomUUID(), title: data.title.trim(), date: data.date, start, end, owner: data.owner};
+      const values = eventValues(item);
+      const saved = previous
+        ? await storeChange('events', 'update', values, item.id, eventValues(previous))
+        : await storeChange('events', 'insert', {...values, id: item.id}, item.id);
+      if (!saved) return;
+      if (previous) state.events = state.events.map((old) => old.id === item.id ? item : old);
       else state.events.push(item);
+      plannerDate = item.date;
       editing = null;
       page = 'planner';
       break;
@@ -1095,6 +1148,12 @@ if (sync) {
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !screen.querySelector('form')) void refreshShared();
+    if (!document.hidden) void refreshShared();
   });
+  window.addEventListener('online', () => {
+    if (!document.hidden) void refreshShared();
+  });
+  setInterval(() => {
+    if (!document.hidden) void refreshShared();
+  }, 30000);
 }

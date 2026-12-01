@@ -295,14 +295,24 @@ select:focus-visible {
   text-underline-offset: 3px;
 }
 
-.calendar-dot {
-  width: 4px;
-  height: 4px;
-  justify-self: center;
-  border-radius: 50%;
+.calendar-dots {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  min-height: 5px;
 }
 
-.calendar-dot.has-events { background: currentColor; }
+.event-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #96652f;
+}
+
+.event-dot.partner-1 { background: #aa536d; }
+.event-dot.partner-2 { background: #417c70; }
+.event small .event-dot { margin-inline-end: 5px; vertical-align: middle; }
 
 .agenda-day h3 {
   margin: 10px 0 0;
@@ -463,10 +473,25 @@ form input, form select, textarea {
 
 textarea { resize: vertical; }
 
+form .all-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.all-day input { width: 1rem; min-height: 0; margin: 0; }
+
 .times {
   display: grid;
   gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
+
+.times[hidden] { display: none; }
 
 @media (min-width: 375px) {
   .times { grid-template-columns: repeat(2, minmax(0, 1fr)); }
