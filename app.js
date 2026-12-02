@@ -3,6 +3,7 @@ const localPartners = ['Lyn', 'Edison'];
 const partners = () => sync ? state.spaceMembers : localPartners;
 const habits = ['Wake by 7 a.m.', 'Work out', 'Share morning schedule', 'Phone-free first 30 minutes', 'Read 30 minutes', 'Sleep at least 7 hours', 'Reflect or journal', 'Work on career goal'];
 const goals = ['Our one-year plan', 'Retire by 30'];
+const checkinPrompt = 'What helped us this week?';
 const key = 'duvie-v1';
 const sync = window.duvieSync;
 const nav = document.querySelector('.tab-bar');
@@ -97,9 +98,9 @@ const percentage = (done, due) => Math.round(done * 100 / due);
 const currentAnswers = () => Object.assign(Object.create(null), state.answers[week()]);
 const hasSharedAnswers = (answers) => partners().length === 2 && partners().every((partner) => Object.hasOwn(answers, partner));
 const time = (value) => new Date('2000-01-01T' + value).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
-function pageHeading(title, { parent, subtitle } = {}) {
+function pageHeading(title, { parent, parentPage = parent?.toLowerCase(), subtitle } = {}) {
   return `<div class="page-heading">
-    ${parent ? `<button class="back" data-go="${parent.toLowerCase()}"><span aria-hidden="true">←</span> ${parent}</button>` : ''}
+    ${parent ? `<button class="back" data-go="${parentPage}"><span aria-hidden="true">←</span> ${parent}</button>` : ''}
     <h1>${title}</h1>
     ${subtitle ? `<p class="muted">${subtitle}</p>` : ''}
   </div>`;
@@ -305,7 +306,7 @@ function nookView() {
   </section>
   <section class="nook-checkin" aria-labelledby="nook-checkin-title">
     <p class="nook-eyebrow">A moment for you two</p>
-    <h2 id="nook-checkin-title">What helped us this week?</h2>
+    <h2 id="nook-checkin-title">${checkinPrompt}</h2>
     <p class="muted">${checkinStatus}</p>
     <button class="primary" data-go="checkin">${shared ? 'Read your answers' : 'Weekly check-in'}</button>
   </section>
@@ -320,22 +321,45 @@ function nookView() {
   </section>`;
 }
 
+function checkinPeople(answers, editable = false) {
+  const shared = hasSharedAnswers(answers);
+  return partners().map((partner) => {
+    const answer = Object.hasOwn(answers, partner) ? answers[partner] : '';
+    const ownAnswer = canEdit(partner);
+    const editingAnswer = editable && ownAnswer && answerAuthor === partner;
+    return `<div class="checkin-person"><div class="row">
+      <strong>${esc(partner)}</strong>
+      ${editable && ownAnswer ? `<button data-answer-for="${esc(partner)}" aria-label="${answer ? 'Edit' : 'Write'} ${esc(partner)}’s answer">${answer ? 'Edit answer' : 'Write answer'}</button>` : ''}
+    </div>
+    ${editingAnswer ? `<form id="checkin" data-author="${esc(partner)}">
+      <label>${esc(partner)}’s answer<textarea name="answer" required rows="5" maxlength="1500">${esc(answer)}</textarea></label>
+      <button class="primary">${answer ? 'Update answer' : 'Share answer'}</button>
+      <p class="error" role="alert" id="error"></p>
+    </form>` : answer && (shared || ownAnswer) ? `<p class="checkin-answer">${esc(answer)}</p>`
+      : `<p class="muted">${answer ? 'Answer shared' : 'No answer shared'}</p>`}</div>`;
+  }).join('');
+}
+
 function checkinView() {
   const answers = currentAnswers();
-  const shared = hasSharedAnswers(answers);
   return `${pageHeading('Weekly check-in', { parent: 'Nook' })}
-    <section class="panel"><h2>What helped us this week?</h2>
-    <p class="muted">${shared ? 'You’ve both answered.' : 'Answers appear here once both of you have shared.'}</p>
-    ${partners().map((partner) => `<div class="checkin-person"><div class="row">
-      <strong>${esc(partner)}</strong>
-      ${canEdit(partner) ? `<button data-answer-for="${esc(partner)}" aria-label="${answers[partner] ? 'Edit' : 'Write'} ${esc(partner)}’s answer">${answers[partner] ? 'Edit answer' : 'Write answer'}</button>` : ''}
-    </div>
-    ${shared ? `<p class="checkin-answer">${esc(answers[partner])}</p>` : (answers[partner] ? '<p class="muted">Answer shared</p>' : '')}
-    ${answerAuthor === partner ? `<form id="checkin" data-author="${esc(partner)}">
-      <label>${esc(partner)}’s answer<textarea name="answer" required rows="5" maxlength="1500">${esc(answers[partner] || '')}</textarea></label>
-      <button class="primary">${answers[partner] ? 'Update answer' : 'Share answer'}</button>
-      <p class="error" role="alert" id="error"></p>
-    </form>` : ''}</div>`).join('')}</section>`;
+    <section class="panel"><h2>${checkinPrompt}</h2>
+    <p class="muted">${hasSharedAnswers(answers) ? 'You’ve both answered.' : 'You can read each other’s answers once you’ve both shared.'}</p>
+    ${checkinPeople(answers, true)}</section>
+    <button class="text-action" data-go="checkin-history">View past check-ins</button>`;
+}
+
+function checkinHistoryView() {
+  const currentWeek = week();
+  const pastWeeks = Object.keys(state.answers)
+    .filter((date) => date < currentWeek && partners().some((partner) => Object.hasOwn(state.answers[date], partner)))
+    .sort().reverse();
+  return `${pageHeading('Past check-ins', { parent: 'Weekly check-in', parentPage: 'checkin' })}
+    ${pastWeeks.length ? pastWeeks.map((date) => `<section class="panel">
+      <h2>Week of ${planDate(date)}</h2>
+      <p class="muted">${checkinPrompt}</p>
+      ${checkinPeople(state.answers[date])}
+    </section>`).join('') : '<p class="muted">No past check-ins yet.</p>'}`;
 }
 
 function planEnd() {
@@ -551,6 +575,7 @@ async function makeProfilePhoto(file) {
 
 const views = {
   nook: nookView, planner: plannerView, event: eventView, checkin: checkinView,
+  'checkin-history': checkinHistoryView,
   routines: routinesView, goals: goalsView, goal: goalView, profile: profileView,
   settings: settingsView, couple: coupleView, troubleshooting: troubleshootingView, 'edit-profile': editProfileView, password: () => passwordView(false)
 };
@@ -640,7 +665,7 @@ function render() {
   if (screen.contains(syncMessage)) screen.before(syncMessage);
   screen.innerHTML = nav.hidden ? connectionView() : views[page]();
   screen.querySelector('[data-auth-status]')?.replaceWith(syncMessage);
-  const parent = {event: 'planner', checkin: 'nook', routines: 'goals', goal: 'goals',
+  const parent = {event: 'planner', checkin: 'nook', 'checkin-history': 'nook', routines: 'goals', goal: 'goals',
     settings: 'profile', couple: 'profile', troubleshooting: 'profile', 'edit-profile': 'profile', password: 'profile'}[page] || page;
   document.querySelectorAll('nav button').forEach((button) => {
     if (button.dataset.page === parent) button.setAttribute('aria-current','page');
