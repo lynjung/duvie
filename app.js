@@ -113,25 +113,25 @@ function routineTally(day) {
   };
 }
 
-function dailyCommitment(day = routineDate) {
+function dailyCommitment(day) {
   if (day > today()) return 'Routines open on this day.';
   const {done, due} = routineTally(day);
   return `${done} of ${due} routines · ${percentage(done, due)}%`;
 }
 
-function routineTable() {
-  const future = routineDate > today();
-  return `<section class="panel">
-    <h2 id="routine-title">Daily routines</h2>
+function routineTable(day, title = 'Daily routines') {
+  const future = day > today();
+  return `<section class="panel" data-routine-day="${day}">
+    <h2 id="routine-title">${title}</h2>
     <table class="routine-table" aria-labelledby="routine-title">
       <thead><tr><th scope="col">Routine</th>${partners().map((partner) => `<th scope="col">${esc(partner)}</th>`).join('')}</tr></thead>
       <tbody>${habits.map((habit, index) => `<tr><th scope="row">${habit}</th>
         ${partners().map((partner) => `<td><label class="routine-toggle">
           <input type="checkbox" data-habit="${index}" data-partner="${esc(partner)}" aria-label="${esc(partner)}: ${habit}"
-            ${routineLog(routineDate, partner)[index] ? 'checked' : ''} ${future || !canEdit(partner) ? 'disabled' : ''}>
+            ${routineLog(day, partner)[index] ? 'checked' : ''} ${future || !canEdit(partner) ? 'disabled' : ''}>
         </label></td>`).join('')}</tr>`).join('')}</tbody>
     </table>
-    <p class="routine-total" role="status"><strong>Together</strong> <span id="daily-commitment">${dailyCommitment()}</span></p>
+    <p class="routine-total" role="status"><strong>Together</strong> <span id="daily-commitment">${dailyCommitment(day)}</span></p>
   </section>`;
 }
 
@@ -255,7 +255,7 @@ function routinesView() {
         <button data-routine-shift="1" aria-label="Next day">→</button>
       </div>
     </div>
-    ${routineTable()}`;
+    ${routineTable(routineDate)}`;
 }
 
 function eventView() {
@@ -310,6 +310,7 @@ function nookView() {
     <p class="muted">${checkinStatus}</p>
     <button class="primary" data-go="checkin">${shared ? 'Read your answers' : 'Weekly check-in'}</button>
   </section>
+  ${routineTable(day, 'Today’s routines')}
   <section class="nook-companion" aria-label="Your otter companion">
     <button class="pet${count ? ' learned' : ''}" data-pat aria-label="Say hi to your otter">
       <img src="nook-otter.png" alt="Otter floating with a stone" width="1774" height="887">
@@ -1074,15 +1075,21 @@ screen.addEventListener('change', async ({target}) => {
     return;
   }
   const {habit, partner} = target.dataset;
-  const day = routineDate;
-  if (habit === undefined || !partners().includes(partner) || day > today() || !canEdit(partner)) return;
+  if (habit === undefined) return;
+  const day = target.closest('[data-routine-day]')?.dataset.routineDay;
+  if (!day || !partners().includes(partner) || day > today() || !canEdit(partner)) return;
+  if (page === 'nook' && day !== today()) {
+    render();
+    return;
+  }
   if (!await storeChange('routines', 'upsert', {day, member_id: member?.user_id, habit: Number(habit), done: target.checked})) {
     target.checked = Boolean(routineLog(day, partner)[habit]);
     return;
   }
   state.logs[day] = {...state.logs[day], [partner]: {...routineLog(day, partner), [habit]: target.checked}};
   save();
-  screen.querySelector('#daily-commitment').textContent = dailyCommitment();
+  const table = target.closest('[data-routine-day]');
+  table.querySelector('#daily-commitment').textContent = dailyCommitment(day);
 });
 
 screen.addEventListener('submit', async (event) => {

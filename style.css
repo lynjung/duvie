@@ -891,6 +891,7 @@ form .all-day {
 .nook-checkin h2 { font-size: 1.25rem; }
 .nook-checkin .primary { margin-top: 16px; }
 .nook-companion {
+  margin-top: var(--section-gap);
   display: grid;
   grid-template-columns: 100px minmax(0, 1fr);
   align-items: center;
