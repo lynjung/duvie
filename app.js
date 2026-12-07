@@ -375,7 +375,7 @@ function planDate(value) {
   return new Date(value + 'T12:00:00').toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'});
 }
 
-function progressView() {
+function progressView({breakdown = false} = {}) {
   const first = state.planStart;
   const last = planEnd();
   const end = [today(), localDate(offset(new Date(last + 'T12:00:00'), 1))].sort()[0];
@@ -383,13 +383,34 @@ function progressView() {
   if (!days) return '<p class="muted">Progress starts after the first day of the plan.</p>';
 
   const scoredDays = Object.keys(state.logs).filter((day) => day >= first && day < end);
+  const people = partners();
+  if (!people.length) return '';
   const due = days * habits.length;
-  const scores = partners().map((partner) => scoredDays.reduce((total, day) => total + countRoutines(day, partner), 0));
+  const counts = people.map((partner) => habits.map((_, index) =>
+    scoredDays.reduce((total, day) => total + Number(Boolean(routineLog(day, partner)[index])), 0)));
+  const scores = counts.map((person) => person.reduce((total, count) => total + count, 0));
   const combined = scores.reduce((total, score) => total + score, 0);
+  const combinedDue = due * people.length;
   return `<dl class="commitment-scores">
-    ${partners().map((partner, index) => `<div><dt>${esc(partner)}</dt><dd>${percentage(scores[index], due)}%</dd></div>`).join('')}
-    <div><dt>Together</dt><dd>${percentage(combined, due * partners().length)}%</dd></div>
-  </dl>`;
+    ${people.map((partner, index) => `<div><dt>${esc(partner)}</dt><dd>${percentage(scores[index], due)}%</dd></div>`).join('')}
+    <div><dt>Together</dt><dd>${percentage(combined, combinedDue)}%</dd></div>
+  </dl>
+  ${breakdown ? `<div class="plan-target">
+    <div class="plan-target-track">
+      <progress class="routine-progress" value="${combined}" max="${combinedDue}" aria-label="Combined routine progress"></progress>
+    </div>
+    <p class="muted">${combined} of ${combinedDue} completed · Target over 90%</p>
+  </div>
+  <table class="routine-table habit-breakdown">
+    <caption>Completion by routine</caption>
+    <thead><tr><th scope="col">Routine</th>${people.map((person) => `<th scope="col">${esc(person)}</th>`).join('')}<th scope="col">Together</th></tr></thead>
+    <tbody>${habits.map((habit, index) => {
+      const total = counts.reduce((sum, person) => sum + person[index], 0);
+      return `<tr><th scope="row">${habit}</th>
+        ${counts.map((person) => `<td>${percentage(person[index], days)}%</td>`).join('')}
+        <td>${percentage(total, days * people.length)}%</td></tr>`;
+    }).join('')}</tbody>
+  </table>` : ''}`;
 }
 
 function goalView() {
@@ -400,7 +421,7 @@ function goalView() {
     parent: 'Goals',
     subtitle: goal === 0 ? `Through ${planDate(planEnd())} · Target over 90%` : ''
   })}
-  ${goal === 0 ? `<section class="panel"><h2>Habit progress</h2><p class="muted">All routines due from ${planDate(state.planStart)} through yesterday, up to the end of the plan.</p>${progressView()}</section>` : ''}
+  ${goal === 0 ? `<section class="panel"><h2>Habit progress</h2><p class="muted">All routines due from ${planDate(state.planStart)} through yesterday, up to the end of the plan.</p>${progressView({breakdown: true})}</section>` : ''}
   <section class="panel"><h2>Next milestones</h2>
     ${milestones.map((item, i) => item.done ? '' : `<div class="row milestone">
       <span>${esc(item.title)}</span><button data-complete="${i}">Mark complete</button>

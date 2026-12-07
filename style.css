@@ -588,6 +588,29 @@ form .all-day {
 .routine-progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
 .routine-progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 
+.plan-target { margin-block: 16px 20px; }
+.plan-target p { margin-top: 6px; font-size: .8125rem; }
+.plan-target-track { position: relative; padding-block: 4px; }
+.plan-target-track progress { margin-top: 0; }
+.plan-target-track::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 90%;
+  border-inline-start: 2px solid var(--accent);
+  box-shadow: 0 0 0 1px var(--surface);
+}
+
+.habit-breakdown { table-layout: fixed; }
+.habit-breakdown caption { text-align: start; font-weight: 600; }
+.habit-breakdown th { overflow-wrap: anywhere; }
+.habit-breakdown tbody td {
+  padding-block: 8px;
+  text-align: center;
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .plant { color: #526846; font-size: 1.3rem; }
 .milestone { border-bottom: 1px solid var(--line); }
 
