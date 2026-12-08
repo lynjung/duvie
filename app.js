@@ -3,7 +3,16 @@ const localPartners = ['Lyn', 'Edison'];
 const partners = () => sync ? state.spaceMembers : localPartners;
 const habits = ['Wake by 7 a.m.', 'Work out', 'Share morning schedule', 'Phone-free first 30 minutes', 'Read 30 minutes', 'Sleep at least 7 hours', 'Reflect or journal', 'Work on career goal'];
 const goals = ['Our one-year plan', 'Retire by 30'];
-const checkinPrompt = 'What helped us this week?';
+const firstPromptWeek = '2026-12-14';
+// Keep this order fixed so saved weeks always show the same prompt.
+const checkinPrompts = [
+  'When did you feel most connected to me this week?',
+  'What’s one small thing we could do to support each other next week?',
+  'What’s a moment from this week you’d like to remember?',
+  'What did we handle well together this week?',
+  'What would you like us to make more time for?',
+  'What helped us this week?'
+];
 const key = 'duvie-v1';
 const sync = window.duvieSync;
 const nav = document.querySelector('.tab-bar');
@@ -95,8 +104,14 @@ function countRoutines(day, partner) {
   return habits.reduce((count, _, index) => count + Number(Boolean(log[index])), 0);
 }
 const percentage = (done, due) => Math.round(done * 100 / due);
-const currentAnswers = () => Object.assign(Object.create(null), state.answers[week()]);
+const answersFor = (weekStart) => Object.assign(Object.create(null), state.answers[weekStart]);
 const hasSharedAnswers = (answers) => partners().length === 2 && partners().every((partner) => Object.hasOwn(answers, partner));
+
+function checkinPrompt(weekStart) {
+  if (weekStart < firstPromptWeek) return 'What helped us this week?';
+  const index = Math.floor((Date.parse(weekStart) - Date.parse(firstPromptWeek)) / (7 * 86400000));
+  return checkinPrompts[index % checkinPrompts.length];
+}
 const time = (value) => new Date('2000-01-01T' + value).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
 function pageHeading(title, { parent, parentPage = parent?.toLowerCase(), subtitle } = {}) {
   return `<div class="page-heading">
@@ -283,7 +298,8 @@ function nookView() {
   const count = Object.values(state.answers).filter((answers) => hasSharedAnswers(answers)).length;
   const day = today();
   const events = dayEvents(day);
-  const answers = currentAnswers();
+  const weekStart = week();
+  const answers = answersFor(weekStart);
   const shared = hasSharedAnswers(answers);
   const answered = partners().filter((partner) => Object.hasOwn(answers, partner));
   const names = partners().map(esc).join(' & ');
@@ -306,7 +322,7 @@ function nookView() {
   </section>
   <section class="nook-checkin" aria-labelledby="nook-checkin-title">
     <p class="nook-eyebrow">A moment for you two</p>
-    <h2 id="nook-checkin-title">${checkinPrompt}</h2>
+    <h2 id="nook-checkin-title">${checkinPrompt(weekStart)}</h2>
     <p class="muted">${checkinStatus}</p>
     <button class="primary" data-go="checkin">${shared ? 'Read your answers' : 'Weekly check-in'}</button>
   </section>
@@ -322,17 +338,17 @@ function nookView() {
   </section>`;
 }
 
-function checkinPeople(answers, editable = false) {
+function checkinPeople(answers, editableWeek) {
   const shared = hasSharedAnswers(answers);
   return partners().map((partner) => {
     const answer = Object.hasOwn(answers, partner) ? answers[partner] : '';
     const ownAnswer = canEdit(partner);
-    const editingAnswer = editable && ownAnswer && answerAuthor === partner;
+    const editingAnswer = editableWeek && ownAnswer && answerAuthor === partner;
     return `<div class="checkin-person"><div class="row">
       <strong>${esc(partner)}</strong>
-      ${editable && ownAnswer ? `<button data-answer-for="${esc(partner)}" aria-label="${answer ? 'Edit' : 'Write'} ${esc(partner)}’s answer">${answer ? 'Edit answer' : 'Write answer'}</button>` : ''}
+      ${editableWeek && ownAnswer ? `<button data-answer-for="${esc(partner)}" aria-label="${answer ? 'Edit' : 'Write'} ${esc(partner)}’s answer">${answer ? 'Edit answer' : 'Write answer'}</button>` : ''}
     </div>
-    ${editingAnswer ? `<form id="checkin" data-author="${esc(partner)}">
+    ${editingAnswer ? `<form id="checkin" data-author="${esc(partner)}" data-week="${editableWeek}">
       <label>${esc(partner)}’s answer<textarea name="answer" required rows="5" maxlength="1500">${esc(answer)}</textarea></label>
       <button class="primary">${answer ? 'Update answer' : 'Share answer'}</button>
       <p class="error" role="alert" id="error"></p>
@@ -342,11 +358,12 @@ function checkinPeople(answers, editable = false) {
 }
 
 function checkinView() {
-  const answers = currentAnswers();
+  const weekStart = week();
+  const answers = answersFor(weekStart);
   return `${pageHeading('Weekly check-in', { parent: 'Nook' })}
-    <section class="panel"><h2>${checkinPrompt}</h2>
+    <section class="panel"><h2>${checkinPrompt(weekStart)}</h2>
     <p class="muted">${hasSharedAnswers(answers) ? 'You’ve both answered.' : 'You can read each other’s answers once you’ve both shared.'}</p>
-    ${checkinPeople(answers, true)}</section>
+    ${checkinPeople(answers, weekStart)}</section>
     <button class="text-action" data-go="checkin-history">View past check-ins</button>`;
 }
 
@@ -358,7 +375,7 @@ function checkinHistoryView() {
   return `${pageHeading('Past check-ins', { parent: 'Weekly check-in', parentPage: 'checkin' })}
     ${pastWeeks.length ? pastWeeks.map((date) => `<section class="panel">
       <h2>Week of ${planDate(date)}</h2>
-      <p class="muted">${checkinPrompt}</p>
+      <p class="muted">${checkinPrompt(date)}</p>
       ${checkinPeople(state.answers[date])}
     </section>`).join('') : '<p class="muted">No past check-ins yet.</p>'}`;
 }
@@ -1164,11 +1181,10 @@ screen.addEventListener('submit', async (event) => {
       break;
     }
     case 'checkin': {
-      const {author} = event.target.dataset;
+      const {author, week: weekStart} = event.target.dataset;
       if (!partners().includes(author) || !canEdit(author)) return;
       const answer = data.answer.trim();
       if (!answer) return error('Write an answer before sharing.');
-      const weekStart = week();
       if (!await storeChange('answers', 'upsert', {week_start: weekStart, author_id: member?.user_id, answer})) return;
       state.answers[weekStart] = {...state.answers[weekStart], [author]: answer};
       answerAuthor = null;
