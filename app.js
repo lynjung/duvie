@@ -90,8 +90,9 @@ async function storeChange(table, action, values, id, expected) {
 }
 const plannerModes = ['Month', 'Week', 'Day'];
 let plannerMode = 'Week';
-let plannerDate = today();
-let routineDate = today();
+let calendarDay = today();
+let plannerDate = calendarDay;
+let routineDate = calendarDay;
 let page = 'nook';
 let editing = null;
 let goal = 0;
@@ -900,6 +901,20 @@ function hasOpenDraft() {
     || screen.querySelector('#milestone input')?.value);
 }
 
+function refreshCalendarDay() {
+  const day = today();
+  if (day === calendarDay || saving || hasOpenDraft()) return;
+
+  if (plannerDate === calendarDay) plannerDate = day;
+  if (routineDate === calendarDay) routineDate = day;
+  calendarDay = day;
+
+  if (['local', 'ready'].includes(connection)
+    && ['nook', 'planner', 'routines', 'goals', 'goal', 'checkin', 'checkin-history'].includes(page)) {
+    render();
+  }
+}
+
 async function refreshShared(manual = false) {
   if (connection !== 'ready' || saving || refreshing || hasOpenDraft()) return;
   const version = connectionVersion;
@@ -1117,7 +1132,8 @@ screen.addEventListener('change', async ({target}) => {
   const day = target.closest('[data-routine-day]')?.dataset.routineDay;
   if (!day || !partners().includes(partner) || day > today() || !canEdit(partner)) return;
   if (page === 'nook' && day !== today()) {
-    render();
+    refreshCalendarDay();
+    if (target.isConnected) target.checked = Boolean(routineLog(day, partner)[habit]);
     return;
   }
   if (!await storeChange('routines', 'upsert', {day, member_id: member?.user_id, habit: Number(habit), done: target.checked})) {
@@ -1205,6 +1221,15 @@ screen.addEventListener('submit', async (event) => {
 
 render();
 
+function refreshVisibleApp() {
+  if (document.hidden) return;
+  refreshCalendarDay();
+  if (sync) void refreshShared();
+}
+
+document.addEventListener('visibilitychange', refreshVisibleApp);
+setInterval(refreshVisibleApp, 30000);
+
 if (sync) {
   sync.connect().then(async ({session, setupPassword, linkFailed}) => {
     sync.onSessionChange(showSession);
@@ -1216,13 +1241,5 @@ if (sync) {
     reportError('Check the Supabase project URL and publishable key, then refresh.');
   });
 
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void refreshShared();
-  });
-  window.addEventListener('online', () => {
-    if (!document.hidden) void refreshShared();
-  });
-  setInterval(() => {
-    if (!document.hidden) void refreshShared();
-  }, 30000);
+  window.addEventListener('online', refreshVisibleApp);
 }
