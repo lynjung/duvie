@@ -36,6 +36,7 @@ let connectionVersion = 0;
 let saving = false;
 let refreshing = false;
 let writeVersion = 0;
+const pendingRoutines = new Map();
 const emptySharedState = () => ({ events: [], logs: {}, answers: {}, milestones: [[], []], spaceMembers: [], profilePhotos: {}, planStart: '2026-11-08' });
 const state = emptySharedState();
 if (!sync) Object.assign(state, JSON.parse(localStorage.getItem(key) || '{}'));
@@ -100,6 +101,61 @@ let answerAuthor = null;
 let profilePartner = null;
 let draftPhoto = null;
 const routineLog = (day, partner) => Object.hasOwn(state.logs[day] ?? {}, partner) ? state.logs[day][partner] : {};
+
+function updateRoutine(day, partner, habit, done) {
+  state.logs[day] = {...state.logs[day], [partner]: {...routineLog(day, partner), [habit]: done}};
+  const plan = screen.querySelector('[data-plan-progress]');
+  if (plan) plan.innerHTML = progressView({breakdown: page === 'goal'});
+  const todayProgress = screen.querySelector('[data-today-progress]');
+  if (todayProgress && day === today()) {
+    const {done: completed, due} = routineTally(day);
+    todayProgress.textContent = `Today · ${completed} of ${due} done`;
+    todayProgress.nextElementSibling.value = completed;
+  }
+  const table = screen.querySelector('[data-routine-day]');
+  if (table?.dataset.routineDay !== day) return;
+  for (const checkbox of table.querySelectorAll('[data-habit]')) {
+    if (checkbox.dataset.habit === habit && checkbox.dataset.partner === partner) checkbox.checked = done;
+  }
+  table.querySelector('#daily-commitment').textContent = dailyCommitment(day);
+}
+
+async function saveRoutine(day, partner, habit, done) {
+  const previous = Boolean(routineLog(day, partner)[habit]);
+  updateRoutine(day, partner, habit, done);
+  if (!sync) {
+    save();
+    return;
+  }
+
+  const key = `${day}:${habit}`;
+  if (pendingRoutines.has(key)) return;
+  const version = connectionVersion;
+  const {user_id: member_id, space_id} = member;
+  const failureMessage = `Couldn’t save “${habits[habit]}”. Tap the checkbox to try again.`;
+  if (syncMessage.textContent === failureMessage) report('');
+  pendingRoutines.set(key, version);
+  writeVersion++;
+  let confirmed = previous;
+  try {
+    // Serialize writes to this checkbox while others save independently.
+    while (version === connectionVersion) {
+      const desired = Boolean(routineLog(day, partner)[habit]);
+      if (desired === confirmed) return;
+      try {
+        await sync.write('routines', 'upsert', {day, member_id, space_id, habit: Number(habit), done: desired});
+        confirmed = desired;
+      } catch {
+        if (version !== connectionVersion) return;
+        updateRoutine(day, partner, habit, confirmed);
+        reportError(failureMessage);
+        return;
+      }
+    }
+  } finally {
+    if (pendingRoutines.get(key) === version) pendingRoutines.delete(key);
+  }
+}
 function countRoutines(day, partner) {
   const log = routineLog(day, partner);
   return habits.reduce((count, _, index) => count + Number(Boolean(log[index])), 0);
@@ -439,7 +495,7 @@ function goalView() {
     parent: 'Goals',
     subtitle: goal === 0 ? `Through ${planDate(planEnd())} · Target over 90%` : ''
   })}
-  ${goal === 0 ? `<section class="panel"><h2>Habit progress</h2><p class="muted">All routines due from ${planDate(state.planStart)} through yesterday, up to the end of the plan.</p>${progressView({breakdown: true})}</section>` : ''}
+  ${goal === 0 ? `<section class="panel"><h2>Habit progress</h2><p class="muted">All routines due from ${planDate(state.planStart)} through yesterday, up to the end of the plan.</p><div data-plan-progress>${progressView({breakdown: true})}</div></section>` : ''}
   <section class="panel"><h2>Next milestones</h2>
     ${milestones.map((item, i) => item.done ? '' : `<div class="row milestone">
       <span>${esc(item.title)}</span><button data-complete="${i}">Mark complete</button>
@@ -464,13 +520,13 @@ function goalsView() {
       <div class="heading"><h2>Daily routines</h2>
         <button class="action" data-go="routines">Log routines</button>
       </div>
-      <p class="muted">Today · ${done} of ${due} done</p>
+      <p class="muted" data-today-progress>Today · ${done} of ${due} done</p>
       <progress class="routine-progress" value="${done}" max="${due}" aria-label="Today’s routine progress"></progress>
     </section>
     <section class="content-section">
       <div class="heading"><h2>Our one-year plan</h2><button class="text-action" data-goal="0">Open plan</button></div>
       <p class="muted">Target over 90% · Through yesterday</p>
-      ${progressView()}
+      <div data-plan-progress>${progressView()}</div>
     </section>
     <section class="content-section">
       <div class="heading"><h2>Retire by 30</h2><button class="text-action" data-goal="1">Open goal</button></div>
@@ -730,6 +786,7 @@ async function showSession(session, {setupPassword = false, continueSetup = fals
   onboardingName = '';
   coupleCode = '';
   const version = ++connectionVersion;
+  pendingRoutines.clear();
   member = null;
   profilePartner = null;
   draftPhoto = null;
@@ -916,7 +973,7 @@ function refreshCalendarDay() {
 }
 
 async function refreshShared(manual = false) {
-  if (connection !== 'ready' || saving || refreshing || hasOpenDraft()) return;
+  if (connection !== 'ready' || saving || refreshing || pendingRoutines.size || hasOpenDraft()) return;
   const version = connectionVersion;
   const initialWrite = writeVersion;
   refreshing = true;
@@ -1136,14 +1193,7 @@ screen.addEventListener('change', async ({target}) => {
     if (target.isConnected) target.checked = Boolean(routineLog(day, partner)[habit]);
     return;
   }
-  if (!await storeChange('routines', 'upsert', {day, member_id: member?.user_id, habit: Number(habit), done: target.checked})) {
-    target.checked = Boolean(routineLog(day, partner)[habit]);
-    return;
-  }
-  state.logs[day] = {...state.logs[day], [partner]: {...routineLog(day, partner), [habit]: target.checked}};
-  save();
-  const table = target.closest('[data-routine-day]');
-  table.querySelector('#daily-commitment').textContent = dailyCommitment(day);
+  await saveRoutine(day, partner, habit, target.checked);
 });
 
 screen.addEventListener('submit', async (event) => {
