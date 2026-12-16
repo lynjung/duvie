@@ -487,9 +487,20 @@ function progressView({breakdown = false} = {}) {
   </table>` : ''}`;
 }
 
+function milestoneRow(item) {
+  return `<div class="row milestone">
+    <span>${esc(item.title)} ${item.done ? `<small>· ${longDate(item.done)}</small>` : ''}</span>
+    <div class="milestone-actions">
+      <button data-milestone-edit="${esc(item.id)}" aria-label="Edit ${esc(item.title)}">Edit</button>
+      <button data-complete="${esc(item.id)}">${item.done ? 'Undo' : 'Mark complete'}</button>
+    </div>
+  </div>`;
+}
+
 function goalView() {
   const milestones = state.milestones[goal];
-  const completeCount = milestones.filter((item) => item.done).length;
+  const completed = milestones.filter((item) => item.done);
+  const completeCount = completed.length;
   const plant = `<span class="plant" role="img" aria-label="${completeCount} milestones complete">${completeCount ? '✿' : '♧'}</span>`;
   return `${pageHeading(goals[goal] + ' ' + plant, {
     parent: 'Goals',
@@ -497,20 +508,24 @@ function goalView() {
   })}
   ${goal === 0 ? `<section class="panel"><h2>Habit progress</h2><p class="muted">All routines due from ${planDate(state.planStart)} through yesterday, up to the end of the plan.</p><div data-plan-progress>${progressView({breakdown: true})}</div></section>` : ''}
   <section class="panel"><h2>Next milestones</h2>
-    ${milestones.map((item, i) => item.done ? '' : `<div class="row milestone">
-      <span>${esc(item.title)}</span><button data-complete="${i}">Mark complete</button>
-    </div>`).join('')}
+    ${milestones.filter((item) => !item.done).map(milestoneRow).join('')}
     <form id="milestone">
       <label>Add a milestone<input name="title" required maxlength="140" placeholder="${goal === 1 ? 'Define retirement together' : 'Choose a shared next step'}"></label>
       <button class="primary">Add milestone</button><p class="error" role="alert" id="error"></p>
     </form>
   </section>
   <section class="panel"><h2>Milestone history</h2>
-    ${completeCount ? milestones.map((item, i) => item.done ? `<div class="row milestone">
-      <span>${esc(item.title)} <small>· ${longDate(item.done)}</small></span>
-      <button data-complete="${i}">Undo</button>
-    </div>` : '').join('') : '<p class="muted">Completed milestones will appear here.</p>'}
+    ${completeCount ? completed.map(milestoneRow).join('') : '<p class="muted">Completed milestones will appear here.</p>'}
   </section>`;
+}
+
+function editMilestoneView() {
+  const item = state.milestones[goal].find(({id}) => id === editing);
+  return `${pageHeading('Edit milestone', {parent: goals[goal], parentPage: 'goal'})}
+    ${item ? `<form class="panel" id="edit-milestone">
+      <label>Milestone<input name="title" required maxlength="140" value="${esc(item.title)}"></label>
+      <button class="primary">Save milestone</button><p class="error" role="alert" id="error"></p>
+    </form>` : '<p class="muted">This milestone is no longer available.</p>'}`;
 }
 
 function goalsView() {
@@ -670,6 +685,7 @@ async function makeProfilePhoto(file) {
 }
 
 const views = {
+  'edit-milestone': editMilestoneView,
   nook: nookView, planner: plannerView, event: eventView, checkin: checkinView,
   'checkin-history': checkinHistoryView,
   routines: routinesView, goals: goalsView, goal: goalView, profile: profileView,
@@ -761,7 +777,7 @@ function render() {
   if (screen.contains(syncMessage)) screen.before(syncMessage);
   screen.innerHTML = nav.hidden ? connectionView() : views[page]();
   screen.querySelector('[data-auth-status]')?.replaceWith(syncMessage);
-  const parent = {event: 'planner', checkin: 'nook', 'checkin-history': 'nook', routines: 'goals', goal: 'goals',
+  const parent = {event: 'planner', checkin: 'nook', 'checkin-history': 'nook', routines: 'goals', goal: 'goals', 'edit-milestone': 'goals',
     settings: 'profile', couple: 'profile', troubleshooting: 'profile', 'edit-profile': 'profile', password: 'profile'}[page] || page;
   document.querySelectorAll('nav button').forEach((button) => {
     if (button.dataset.page === parent) button.setAttribute('aria-current','page');
@@ -1065,7 +1081,7 @@ document.addEventListener('click', async (event) => {
     }
     return;
   }
-  const {page:tab, go, date:day, mode, period, routineShift, edit, goal:target, complete} = button.dataset;
+  const {page:tab, go, date:day, mode, period, routineShift, edit, goal:target, complete, milestoneEdit} = button.dataset;
   if (button.hasAttribute('data-pat')) {
     if (animationsEnabled()) {
       button.classList.remove('pat');
@@ -1112,8 +1128,13 @@ document.addEventListener('click', async (event) => {
     page = 'event';
   }
   else if (target !== undefined) { goal = Number(target); page = 'goal'; }
+  else if (milestoneEdit !== undefined) {
+    editing = milestoneEdit;
+    page = 'edit-milestone';
+  }
   else if (complete !== undefined) {
-    const item = state.milestones[goal][Number(complete)];
+    const item = state.milestones[goal].find(({id}) => id === complete);
+    if (!item) return;
     const done = item.done ? null : today();
     if (!await storeChange('milestones', 'update', {done}, item.id, {done: item.done})) return;
     item.done = done;
@@ -1130,6 +1151,7 @@ document.addEventListener('click', async (event) => {
   render();
   if (page !== previousPage) {
     window.scrollTo(0, 0);
+    if (page === 'edit-milestone') screen.querySelector('#edit-milestone input')?.focus({preventScroll: true});
     if (sync && hadDraft) void refreshShared();
   }
   else if (day) screen.querySelector(`[data-date="${day}"]`)?.focus({preventScroll: true});
@@ -1254,6 +1276,17 @@ screen.addEventListener('submit', async (event) => {
       if (!await storeChange('answers', 'upsert', {week_start: weekStart, author_id: member?.user_id, answer})) return;
       state.answers[weekStart] = {...state.answers[weekStart], [author]: answer};
       answerAuthor = null;
+      break;
+    }
+    case 'edit-milestone': {
+      const title = data.title.trim();
+      if (!title) return error('Enter a milestone.');
+      const item = state.milestones[goal].find(({id}) => id === editing);
+      if (!item) return error('This milestone is no longer available.');
+      if (title !== item.title && !await storeChange('milestones', 'update', {title}, item.id, {title: item.title})) return;
+      item.title = title;
+      editing = null;
+      page = 'goal';
       break;
     }
     case 'milestone': {

@@ -613,6 +613,7 @@ form .all-day {
 
 .plant { color: #526846; font-size: 1.3rem; }
 .milestone { border-bottom: 1px solid var(--line); }
+.milestone-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 0 0 auto; max-width: 55%; }
 
 .setting-toggle {
   cursor: pointer;
