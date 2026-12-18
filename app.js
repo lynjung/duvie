@@ -375,7 +375,7 @@ function nookView() {
       <p class="muted">Make a little time for each other today.</p>
     </div>`}
     ${events.length > 2 ? `<p class="muted schedule-more">+${events.length - 2} more in your planner</p>` : ''}
-    ${!events.length ? '<button class="action" data-go="planner">Plan today together</button>' : ''}
+    <button class="action nook-add-plan" data-go="event">Share a plan</button>
   </section>
   <section class="nook-checkin" aria-labelledby="nook-checkin-title">
     <p class="nook-eyebrow">A moment for you two</p>
@@ -1105,6 +1105,7 @@ document.addEventListener('click', async (event) => {
       plannerDate = today();
       plannerMode = 'Day';
     }
+    if (page === 'nook' && go === 'event') plannerDate = today();
     if (page === 'goals' && go === 'routines') routineDate = today();
     page = tab || go;
     if (previousPage === 'edit-profile') {

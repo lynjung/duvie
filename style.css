@@ -903,6 +903,7 @@ form .all-day {
 .nook-today { padding: 16px; }
 .nook-today .heading { flex-wrap: wrap; }
 .nook-today .event { padding-block: 12px; }
+.nook-today .nook-add-plan { margin-top: 8px; }
 .nook-empty { padding-block: 12px 16px; }
 .nook-empty p + p { margin-top: 4px; }
 .nook-checkin { padding-block: 24px; }
